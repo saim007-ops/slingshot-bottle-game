@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Slingshot Bottle Knockdown</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, sans-serif; background: linear-gradient(#87ceeb, #e0f6ff); min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 16px; }
+  h1 { color: #14532d; margin-bottom: 4px; }
+  p { color: #334155; margin-bottom: 10px; text-align: center; }
+  #hud { display: flex; gap: 16px; font-weight: 700; color: #14532d; margin-bottom: 8px; flex-wrap: wrap; justify-content: center; }
+  canvas { background: linear-gradient(#aee2ff 70%, #7ec850 70%); border: 3px solid #14532d; border-radius: 12px; max-width: 100%; touch-action: none; cursor: grab; }
+  button { margin-top: 12px; padding: 10px 22px; font-size: 16px; font-weight: 700; border: 0; border-radius: 999px; background: #16a34a; color: #fff; cursor: pointer; }
+  button:hover { background: #15803d; }
+</style>
+</head>
+<body>
+<h1>🎯 Slingshot Bottle Knockdown</h1>
+<p>Drag the stone back, aim, and release to knock down all the bottles!<br>
+Level 1: Plastic bottles (easy) · Level 2: Cans (medium) · Level 3: Glass bottles (hard)</p>
+<div id="hud">
+  <span id="levelLabel">Level 1: Plastic Bottles</span>
+  <span id="scoreLabel">Score: 0</span>
+  <span id="stonesLabel">Stones: 5</span>
+  <span id="msgLabel"></span>
+</div>
+<canvas id="game" width="900" height="500"></canvas>
+<button id="restartBtn">Restart Game</button>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const GROUND = H - 60;
+
+const LEVELS = [
+  { name: 'Level 1: Plastic Bottles', type: 'plastic', count: 3, weight: 1, color: '#38bdf8', cap: '#0369a1', points: 100 },
+  { name: 'Level 2: Tin Cans',        type: 'can',     count: 4, weight: 2, color: '#f97316', cap: '#9a3412', points: 200 },
+  { name: 'Level 3: Glass Bottles',   type: 'glass',   count: 5, weight: 3.5, color: '#22c55e', cap: '#14532d', points: 300 },
+];
+
+let level = 0, score = 0, stones = 5;
+let bottles = [], stone = null, dragging = false, dragPos = null, gameOver = false;
+const anchor = { x: 130, y: GROUND - 90 };
+
+function setupLevel() {
+  const cfg = LEVELS[level];
+  stones = 5;
+  bottles = [];
+  for (let i = 0; i < cfg.count; i++) {
+    const bx = 560 + i * 62;
+    bottles.push({
+      x: bx, y: GROUND - 78, w: 34, h: 78,
+      angle: 0, vx: 0, vy: 0, va: 0,
+      fallen: false, falling: false,
+      type: cfg.type, color: cfg.color, cap: cfg.cap,
+      weight: cfg.weight, points: cfg.points
+    });
+  }
+  resetStone();
+  updateHud('');
+}
+
+function resetStone() {
+  stone = { x: anchor.x, y: anchor.y, vx: 0, vy: 0, r: 13, flying: false, resting: true };
+}
+
+function updateHud(msg) {
+  document.getElementById('levelLabel').textContent = LEVELS[level].name;
+  document.getElementById('scoreLabel').textContent = 'Score: ' + score;
+  document.getElementById('stonesLabel').textContent = 'Stones: ' + stones;
+  if (msg !== undefined) document.getElementById('msgLabel').textContent = msg;
+}
+
+function drawBottle(b) {
+  ctx.save();
+  ctx.translate(b.x + b.w / 2, b.y + b.h);
+  ctx.rotate(b.angle);
+  ctx.translate(-b.w / 2, -b.h);
+  // body
+  ctx.fillStyle = b.color;
+  ctx.globalAlpha = b.type === 'glass' ? 0.75 : 0.95;
+  roundRect(0, 18, b.w, b.h - 18, 8); ctx.fill();
+  // neck
+  ctx.fillRect(b.w / 2 - 7, 4, 14, 18);
+  // cap
+  ctx.fillStyle = b.cap;
+  ctx.fillRect(b.w / 2 - 8, 0, 16, 7);
+  // shine
+  ctx.globalAlpha = 0.5; ctx.fillStyle = '#fff';
+  ctx.fillRect(6, 26, 6, b.h - 40);
+  ctx.globalAlpha = 1;
+  // label
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.fillRect(3, b.h / 2, b.w - 6, 16);
+  ctx.restore();
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  // sun + clouds
+  ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(820, 60, 32, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  [[200,60],[420,45],[650,80]].forEach(([x,y]) => {
+    ctx.beginPath(); ctx.arc(x, y, 24, 0, 7); ctx.arc(x+26, y+4, 19, 0, 7); ctx.arc(x-26, y+5, 18, 0, 7); ctx.fill();
+  });
+  // ground
+  ctx.fillStyle = '#65a30d'; ctx.fillRect(0, GROUND, W, H - GROUND);
+  ctx.fillStyle = '#4d7c0f'; ctx.fillRect(0, GROUND, W, 6);
+  // table under bottles
+  ctx.fillStyle = '#92400e';
+  ctx.fillRect(535, GROUND - 8, 360, 8);
+  ctx.fillRect(550, GROUND, 10, 40); ctx.fillRect(865, GROUND, 10, 40);
+  // slingshot fork
+  ctx.strokeStyle = '#78350f'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(anchor.x, GROUND); ctx.lineTo(anchor.x, anchor.y + 26); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(anchor.x, anchor.y + 26); ctx.lineTo(anchor.x - 20, anchor.y - 14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(anchor.x, anchor.y + 26); ctx.lineTo(anchor.x + 20, anchor.y - 14); ctx.stroke();
+  // bands
+  if (stone && stone.resting) {
+    ctx.strokeStyle = '#7f1d1d'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(anchor.x - 20, anchor.y - 14); ctx.lineTo(stone.x, stone.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(anchor.x + 20, anchor.y - 14); ctx.lineTo(stone.x, stone.y); ctx.stroke();
+    // aim dots
+    if (dragging) {
+      let vx = (anchor.x - stone.x) * 0.22, vy = (anchor.y - stone.y) * 0.22;
+      let px = stone.x, py = stone.y;
+      ctx.fillStyle = 'rgba(220,38,38,0.7)';
+      for (let i = 0; i < 22; i++) {
+        vy += 0.45; px += vx; py += vy;
+        if (i % 2 === 0) { ctx.beginPath(); ctx.arc(px, py, 4, 0, 7); ctx.fill(); }
+      }
+    }
+  }
+  bottles.forEach(drawBottle);
+  // stone
+  if (stone) {
+    ctx.fillStyle = '#57534e';
+    ctx.beginPath(); ctx.arc(stone.x, stone.y, stone.r, 0, 7); ctx.fill();
+    ctx.fillStyle = '#a8a29e';
+    ctx.beginPath(); ctx.arc(stone.x - 4, stone.y - 4, 5, 0, 7); ctx.fill();
+  }
+  if (gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 44px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(level >= LEVELS.length ? '🏆 You Win!' : 'Game Over', W / 2, H / 2 - 16);
+    ctx.font = '24px system-ui';
+    ctx.fillText('Final Score: ' + score, W / 2, H / 2 + 28);
+  }
+}
+
+function step() {
+  if (stone && stone.flying) {
+    stone.vy += 0.45;
+    stone.x += stone.vx; stone.y += stone.vy;
+    // collide with bottles
+    bottles.forEach(b => {
+      if (b.fallen) return;
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      const dx = stone.x - cx, dy = stone.y - cy;
+      if (Math.abs(dx) < b.w / 2 + stone.r && Math.abs(dy) < b.h / 2 + stone.r) {
+        const power = Math.hypot(stone.vx, stone.vy) / b.weight;
+        if (power > 4.2) {
+          b.falling = true;
+          b.va = (stone.vx > 0 ? 1 : -1) * Math.min(0.09, power * 0.012);
+          b.vx = stone.vx * 0.35 / b.weight;
+          stone.vx *= 0.35; stone.vy *= 0.5;
+        } else {
+          stone.vx *= -0.25; // heavy bottle shrugs off a weak hit
+          updateHud(b.type === 'glass' ? 'Too weak for glass! Pull harder!' : 'Hit harder!');
+        }
+      }
+    });
+    if (stone.y > GROUND - stone.r || stone.x > W + 40 || stone.x < -40) {
+      stone.flying = false;
+      setTimeout(afterShot, 650);
+    }
+  }
+  bottles.forEach(b => {
+    if (b.falling && !b.fallen) {
+      b.angle += b.va;
+      b.x += b.vx;
+      if (Math.abs(b.angle) > 1.35) {
+        b.angle = Math.sign(b.angle) * 1.45;
+        b.fallen = true; b.falling = false;
+        score += b.points;
+        updateHud('Knocked down! +' + b.points);
+        checkLevelEnd();
+      }
+    }
+  });
+  draw();
+  requestAnimationFrame(step);
+}
+
+function afterShot() {
+  if (bottles.every(b => b.fallen)) return; // level end handled in checkLevelEnd
+  if (stones > 0) { resetStone(); updateHud(''); }
+  else { gameOver = true; updateHud('Out of stones!'); }
+}
+
+function checkLevelEnd() {
+  if (!bottles.every(b => b.fallen)) return;
+  score += stones * 50;
+  if (level < LEVELS.length - 1) {
+    level++;
+    updateHud('Level cleared! Bonus +' + (stones * 50));
+    setTimeout(setupLevel, 1200);
+  } else {
+    level = LEVELS.length;
+    gameOver = true;
+    updateHud('All levels cleared!');
+  }
+}
+
+function pointerPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  const src = e.touches ? e.touches[0] : e;
+  return { x: (src.clientX - rect.left) * W / rect.width, y: (src.clientY - rect.top) * H / rect.height };
+}
+
+canvas.addEventListener('pointerdown', e => {
+  if (!stone || !stone.resting || gameOver) return;
+  const p = pointerPos(e);
+  if (Math.hypot(p.x - stone.x, p.y - stone.y) < 55) dragging = true;
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const p = pointerPos(e);
+  const dx = p.x - anchor.x, dy = p.y - anchor.y;
+  const dist = Math.hypot(dx, dy), max = 120;
+  const s = dist > max ? max / dist : 1;
+  stone.x = anchor.x + dx * s;
+  stone.y = anchor.y + dy * s;
+});
+function release() {
+  if (!dragging) return;
+  dragging = false;
+  const pull = Math.hypot(anchor.x - stone.x, anchor.y - stone.y);
+  if (pull < 14) { resetStone(); return; }
+  stones--;
+  stone.vx = (anchor.x - stone.x) * 0.22;
+  stone.vy = (anchor.y - stone.y) * 0.22;
+  stone.flying = true; stone.resting = false;
+  updateHud('');
+}
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointerleave', release);
+
+document.getElementById('restartBtn').addEventListener('click', () => {
+  level = 0; score = 0; gameOver = false;
+  setupLevel();
+});
+
+setupLevel();
+step();
+</script>
+</body>
+</html>
